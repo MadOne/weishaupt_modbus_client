@@ -61,7 +61,7 @@ class HeatPumpInput(WeishauptComponent):
         if self.precise_flow_temperature is None or self.return_temperature is None:
             return None
 
-        return self.precise_flow_temperature - self.return_temperature
+        return round(self.precise_flow_temperature - self.return_temperature, 1)
 
 
 class PumpLayout(StrEnum):

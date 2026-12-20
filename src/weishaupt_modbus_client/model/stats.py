@@ -53,7 +53,12 @@ class StatisticsInput(WeishauptComponent):
         electric_energy: int | None,
     ) -> float | None:
         """Calculate the coefficient of performance."""
-        if total_energy is None or electric_energy in (None, 0):
+        if (
+            total_energy is None
+            or electric_energy is None
+            or total_energy < 0
+            or electric_energy <= 0
+        ):
             return None
 
         return total_energy / electric_energy
