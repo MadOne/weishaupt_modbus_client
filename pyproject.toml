@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "weishaupt-modbus-client"
-version = "0.1.1"
+version = "0.1.2"
 description = "Async Modbus client and register models for Weishaupt WBB/WSB heat pumps."
 readme = "README.md"
 license = "MIT"
