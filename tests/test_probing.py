@@ -8,15 +8,22 @@ from modbus_connection.exceptions import (
     ModbusTimeoutError,
     ReadBlock,
 )
+from modbus_connection.model import Component, gauge
 import pytest
 
 from weishaupt_modbus_client import (
     DomesticHotWaterInput,
     SysError,
+    SystemConfig,
     SystemStatus,
     Weishaupt,
+    WeishauptComponent,
 )
-from weishaupt_modbus_client.model.device import _probe_component
+from weishaupt_modbus_client.model.device import (
+    _can_read,
+    _overlaps,
+    _probe_component,
+)
 
 from .fake_unit import FakeModbusUnit
 
@@ -341,3 +348,67 @@ async def test_transient_error_during_setup_propagates_without_disabling_compone
         "domestic_hot_water_config",
     }
     assert not report.failed
+
+
+async def test_probe_disables_fully_unsupported_config_component() -> None:
+    """A holding-register config component whose fields all fail is disabled."""
+    unit = ConfigurableUnit(
+        rejected_addresses={
+            SystemConfig.operating_mode.address: 2,
+            SystemConfig.pv_setpoint.address: 2,
+        }
+    )
+    device = Weishaupt(unit, ("system",))
+
+    report = await device.async_update()
+
+    assert report.updated == {"system_input"}
+    assert not report.failed
+    assert device.is_component_active("system_config") is False
+
+
+async def test_probe_empty_component_returns_false() -> None:
+    """Probing a component with no remaining fields returns False."""
+
+    class EmptyComponent(Component):
+        """Component declaring no fields."""
+
+    assert await _probe_component(EmptyComponent(ConfigurableUnit())) is False
+
+
+def test_overlaps_returns_false_for_mismatched_space() -> None:
+    """_overlaps returns False when field and block are in different register spaces."""
+    device = Weishaupt(ConfigurableUnit(), ("system",))
+    field = device.system_input.resolved_fields["outside_temperature"]
+
+    assert _overlaps(field, ReadBlock("holding", field.address, 1)) is False
+
+
+@pytest.mark.parametrize("space", ["holding", "input", "coil", "discrete"])
+async def test_can_read_supports_all_modbus_spaces(space: str) -> None:
+    """_can_read dispatches reads across all four Modbus address spaces."""
+    unit = ConfigurableUnit()
+    assert await _can_read(unit, space, 1, 1) is True
+
+
+async def test_can_read_rejects_unknown_space() -> None:
+    """_can_read raises ValueError for an unsupported Modbus address space."""
+    with pytest.raises(ValueError, match="Unsupported Modbus space"):
+        await _can_read(ConfigurableUnit(), "unknown", 1, 1)
+
+
+async def test_probe_drops_field_when_scale_register_is_rejected() -> None:
+    """_probe_component drops a field whose scale register is unsupported."""
+
+    class ScaledComponent(WeishauptComponent):
+        """Synthetic component with one scaled field and one plain field."""
+
+        register_space = "input"
+        plain = gauge(30001, 0.1)
+        scaled = gauge(30002, 1.0, scale_register=30010)
+
+    unit = ConfigurableUnit(rejected_addresses={30010: 2})
+    component = ScaledComponent(unit)
+
+    assert await _probe_component(component) is True
+    assert set(component.resolved_fields) == {"plain"}

@@ -260,9 +260,7 @@ class Weishaupt(Device):
         """Return the active field names for ``component_name``, or empty if inactive."""
         if not self.is_component_active(component_name):
             return frozenset()
-        component = getattr(self, component_name)
-        if not isinstance(component, Component):
-            return frozenset()
+        component: Component = getattr(self, component_name)
         return frozenset(component.resolved_fields)
 
     async def _async_setup(self) -> None:
@@ -305,9 +303,8 @@ class Weishaupt(Device):
             await self.async_poll(to_poll, report)
 
         for attr in seeded:
-            component = getattr(self, attr)
-            if isinstance(component, Component):
-                component.notify()
+            component: Component = getattr(self, attr)
+            component.notify()
 
         return report
 

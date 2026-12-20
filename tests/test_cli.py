@@ -9,7 +9,7 @@ from modbus_connection.model import UpdateReport
 import pytest
 
 from weishaupt_modbus_client import SUBSYSTEMS, PumpLayout, Weishaupt
-from weishaupt_modbus_client.__main__ import TracingUnit, _build_parser, main
+from weishaupt_modbus_client.__main__ import TracingUnit, _build_parser, cli, main
 
 
 class TrackingMockConnection(MockModbusConnection):
@@ -200,3 +200,19 @@ def test_tracing_unit_satisfies_modbus_unit_protocol() -> None:
     """TracingUnit proxies the full ModbusUnit protocol."""
     unit = TracingUnit(MockModbusConnection().for_unit(1))
     assert isinstance(unit, ModbusUnit)
+
+
+def test_cli_entry_point_exits_with_main_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """cli() runs main() and exits with its return code."""
+
+    async def fake_main() -> int:
+        return 0
+
+    monkeypatch.setattr("weishaupt_modbus_client.__main__.main", fake_main)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli()
+
+    assert exc_info.value.code == 0
