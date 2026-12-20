@@ -148,18 +148,21 @@ class Weishaupt(Device):
         *,
         pump_layout: PumpLayout = PumpLayout.STANDARD,
     ) -> None:
-        """__init__ ."""
+        """Initialize a Weishaupt device model for the requested subsystems."""
         super().__init__(unit)
         self._readings = tuple(readings)
+        self._pump_layout = pump_layout
 
         self.system_input = SystemStatus(unit)
         self.system_config = SystemConfig(unit)
 
         self.heat_pump_input = HeatPumpInput(unit)
-        if pump_layout is PumpLayout.STANDARD:
-            self.heat_pump_config = HeatPumpConfig(unit)
-        elif pump_layout is PumpLayout.WSB_43103:
-            self.wsb_pump_settings = WsbPumpSettings(unit)
+        self.heat_pump_config: HeatPumpConfig | None = (
+            HeatPumpConfig(unit) if pump_layout is PumpLayout.STANDARD else None
+        )
+        self.wsb_pump_settings: WsbPumpSettings | None = (
+            WsbPumpSettings(unit) if pump_layout is PumpLayout.WSB_43103 else None
+        )
 
         self.heating_circuit_inputs = tuple(
             HeatingCircuitInput(unit, base_offset=i * HEATING_CIRCUIT_STRIDE)
@@ -205,6 +208,11 @@ class Weishaupt(Device):
                 continue
             if config_attr is not None:
                 self._config_attrs.append(config_attr)
+
+    @property
+    def pump_layout(self) -> PumpLayout:
+        """Return the configured heat pump register layout."""
+        return self._pump_layout
 
     async def _async_setup(self) -> None:
         """Probe active input and config components once."""

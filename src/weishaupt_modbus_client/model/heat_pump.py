@@ -1,6 +1,6 @@
 """Weishaupt heat pump register models."""
 
-from enum import Enum, auto
+from enum import StrEnum
 
 from modbus_connection.model import enum, gauge, integer
 
@@ -64,12 +64,12 @@ class HeatPumpInput(WeishauptComponent):
         return self.precise_flow_temperature - self.return_temperature
 
 
-class PumpLayout(Enum):
-    """Select the same register layout for probing, polling and HA entities."""
+class PumpLayout(StrEnum):
+    """Select the heat pump register layout for probing and polling."""
 
-    STANDARD = auto()
-    WSB_UNVERIFIED = auto()
-    WSB_43103 = auto()
+    STANDARD = "standard"
+    WSB_UNVERIFIED = "wsb_unverified"
+    WSB_43103 = "wsb_43103"
 
 
 class WsbPumpSettings(WeishauptComponent):
