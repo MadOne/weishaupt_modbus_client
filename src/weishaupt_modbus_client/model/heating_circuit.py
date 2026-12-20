@@ -36,7 +36,8 @@ class HeatingCircuitInput(WeishauptComponent):
 
     flow_temperature = sensor_temperature(31105)
 
-    register_31106 = integer(31106)
+    # Undocumented in Weishaupt WWP 83807301; exceeds the 5-register read span.
+    # register_31106 = integer(31106)
 
 
 class HeatingCircuitConfig(WeishauptComponent):

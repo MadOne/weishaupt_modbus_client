@@ -45,7 +45,8 @@ class StatisticsInput(WeishauptComponent):
     electric_energy_month = integer(36703, signed=False, unit="kWh")
     electric_energy_year = integer(36704, signed=False, unit="kWh")
 
-    register_36801 = integer(36801)
+    # Undocumented in Weishaupt WWP 83807301; causes an extra Modbus read.
+    # register_36801 = integer(36801)
 
     @staticmethod
     def _cop(

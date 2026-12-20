@@ -89,7 +89,6 @@ async def test_probe_drops_single_unsupported_field_from_multi_register_block() 
         rejected_addresses={SystemStatus.warning.address: 2},
     )
     device = Weishaupt(unit, ("system",))
-    device.system_input.max_gap = 1
 
     report = await device.async_update()
 
@@ -252,7 +251,6 @@ async def test_probe_falls_back_to_single_register_reads_on_block_rejection(
         reject_multi_register_spaces={"input"},
     )
     device = Weishaupt(unit, ("system",))
-    device.system_input.max_gap = 1
 
     report = await device.async_update()
 

@@ -4,7 +4,7 @@ import asyncio
 
 from modbus_connection.exceptions import ModbusExceptionError
 
-from weishaupt_modbus_client import Weishaupt
+from weishaupt_modbus_client import SUBSYSTEMS, Weishaupt
 
 
 class FiveRegisterUnit:
@@ -93,3 +93,65 @@ def test_failed_report_recovers_without_hiding_system() -> None:
         assert not recovered.failed
 
     asyncio.run(poll_three_times())
+
+
+async def test_heating_circuit_and_statistics_input_read_counts() -> None:
+    """Heating circuit and statistics omit undocumented registers and batch contiguously."""
+    hc_unit = FiveRegisterUnit()
+    hc_device = Weishaupt(hc_unit, ("heating_circuit",))
+    await hc_device.async_update()
+
+    hc_unit.requests.clear()
+    await hc_device.async_update()
+    hc_input_reads = [req for req in hc_unit.requests if req[0] == "input"]
+    assert hc_input_reads == [("input", 31101, 5)]
+    assert all(
+        31106 not in range(address, address + count)
+        for _, address, count in hc_input_reads
+    )
+
+    stats_unit = FiveRegisterUnit()
+    stats_device = Weishaupt(stats_unit, ("statistics",))
+    await stats_device.async_update()
+
+    stats_unit.requests.clear()
+    await stats_device.async_update()
+    stats_input_reads = [req for req in stats_unit.requests if req[0] == "input"]
+    assert stats_input_reads == [
+        ("input", 36101, 4),
+        ("input", 36201, 4),
+        ("input", 36301, 4),
+        ("input", 36401, 4),
+        ("input", 36501, 4),
+        ("input", 36601, 4),
+        ("input", 36701, 4),
+    ]
+    assert all(
+        36801 not in range(address, address + count)
+        for _, address, count in stats_input_reads
+    )
+
+
+async def test_all_subsystems_read_contiguous_blocks_without_gaps() -> None:
+    """Contiguous block planning never bridges unmapped gap registers."""
+    unit = FiveRegisterUnit()
+    device = Weishaupt(unit, SUBSYSTEMS)
+    await device.async_update()
+
+    unit.requests.clear()
+    await device.async_update()
+
+    declared = {
+        (rf.space, rf.address)
+        for attr in device.active_components
+        for rf in getattr(device, attr).resolved_fields.values()
+    }
+    polled = {
+        (space, address)
+        for space, start, count in unit.requests
+        for address in range(start, start + count)
+    }
+
+    assert polled == declared
+    assert all(1 <= count <= 5 for _, _, count in unit.requests)
+    assert any(count == 5 for _, _, count in unit.requests)
