@@ -1,0 +1,110 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "weishaupt-modbus-client"
+version = "0.1.0"
+description = "Async Modbus client and register models for Weishaupt WBB/WSB heat pumps."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [
+  { name = "MadOne", email = "madone85@googlemail.com" },
+  { name = "OStrama" },
+]
+keywords = ["weishaupt", "modbus", "heatpump", "heat-pump", "hvac", "home-assistant"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Home Automation",
+  "Topic :: System :: Hardware",
+  "Typing :: Typed",
+]
+dependencies = [
+  "modbus-connection>=4.12.0,<5",
+]
+
+[project.optional-dependencies]
+pymodbus = [
+  "modbus-connection[pymodbus]>=4.12.0,<5",
+]
+tmodbus = [
+  "modbus-connection[tmodbus]>=4.12.0,<5",
+]
+dev = [
+  "mypy>=1.15.0",
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.11.0",
+]
+
+[project.scripts]
+weishaupt-modbus-client = "weishaupt_modbus_client.__main__:cli"
+
+[project.urls]
+Homepage = "https://github.com/MadOne/weishaupt_modbus_client"
+Repository = "https://github.com/MadOne/weishaupt_modbus_client"
+Issues = "https://github.com/MadOne/weishaupt_modbus_client/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+weishaupt_modbus_client = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+  "ASYNC",
+  "B",
+  "D",
+  "E",
+  "F",
+  "I",
+  "LOG",
+  "PERF",
+  "PIE",
+  "PL",
+  "PT",
+  "PTH",
+  "RET",
+  "RUF",
+  "SIM",
+  "TRY",
+  "UP",
+  "W",
+]
+ignore = [
+  "D203",
+  "D213",
+  "E501",
+  "PLR0912",
+  "PLR0913",
+  "PLR2004",
+  "PT011",
+  "TRY003",
+]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+combine-as-imports = true
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+show_error_codes = true
+warn_unused_configs = true
+warn_unreachable = true
