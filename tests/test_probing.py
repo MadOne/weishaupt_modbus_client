@@ -1,6 +1,7 @@
 """Tests for component probing and setup resilience in Weishaupt devices."""
 
 from modbus_connection.exceptions import (
+    GatewayPathUnavailableError,
     IllegalDataAddressError,
     ModbusConnectionError,
     ModbusError,
@@ -13,6 +14,7 @@ import pytest
 
 from weishaupt_modbus_client import (
     DomesticHotWaterInput,
+    IOInput,
     SysError,
     SystemConfig,
     SystemStatus,
@@ -242,6 +244,7 @@ async def test_probe_block_none_falls_back_to_single_register_reads(
         pytest.param(1, id="illegal_function"),
         pytest.param(2, id="illegal_data_address"),
         pytest.param(3, id="illegal_data_value"),
+        pytest.param(10, id="gateway_path_unavailable"),
     ],
 )
 async def test_probe_falls_back_to_single_register_reads_on_block_rejection(
@@ -412,3 +415,63 @@ async def test_probe_drops_field_when_scale_register_is_rejected() -> None:
 
     assert await _probe_component(component) is True
     assert set(component.resolved_fields) == {"plain"}
+
+
+async def test_probe_handles_gateway_path_unavailable_on_io_subsystem() -> None:
+    """Code 10 on IOInput disables only IOInput while keeping other subsystems active."""
+    unit = ConfigurableUnit(
+        rejected_addresses=dict.fromkeys(range(35101, 35109), 10),
+    )
+    device = Weishaupt(unit, ("system", "io"))
+
+    report = await device.async_update()
+
+    assert report.updated == {"system_input", "system_config", "io_config"}
+    assert not report.failed
+    assert device.is_component_active("io_input") is False
+    assert device.is_component_active("io_config") is True
+
+
+async def test_probe_handles_gateway_path_unavailable_on_partial_io_block() -> None:
+    """Code 10 on the first 5 IOInput registers keeps the remaining supported fields."""
+    unit = ConfigurableUnit(
+        values={
+            IOInput.output_h1_5.address: 1,
+            IOInput.input_de1.address: 1,
+            IOInput.input_de2.address: 0,
+        },
+        rejected_addresses=dict.fromkeys(range(35101, 35106), 10),
+    )
+    device = Weishaupt(unit, ("system", "io"))
+
+    report = await device.async_update()
+
+    assert report.updated == {"system_input", "system_config", "io_input", "io_config"}
+    assert not report.failed
+    assert device.supported_fields("io_input") == frozenset(
+        {"output_h1_5", "input_de1", "input_de2"}
+    )
+    assert device.io_input.output_h1_5 == 1
+    assert device.io_input.input_de1 == 1
+    assert device.io_input.input_de2 == 0
+
+
+async def test_total_gateway_outage_raises_and_recovers_with_all_fields_intact() -> (
+    None
+):
+    """When every component returns code 10, setup raises and retries cleanly later."""
+    unit = ConfigurableUnit(
+        transient_error=GatewayPathUnavailableError(10, "gateway offline"),
+    )
+    device = Weishaupt(unit, ("system", "io"))
+
+    with pytest.raises(GatewayPathUnavailableError):
+        await device.async_update()
+
+    unit.transient_error = None
+    report = await device.async_update()
+
+    assert report.updated == {"system_input", "system_config", "io_input", "io_config"}
+    assert not report.failed
+    assert len(device.supported_fields("system_input")) == 6
+    assert len(device.supported_fields("io_input")) == 8

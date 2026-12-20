@@ -5,6 +5,7 @@ import logging
 
 from modbus_connection import ModbusUnit
 from modbus_connection.exceptions import (
+    GatewayPathUnavailableError,
     IllegalDataAddressError,
     IllegalDataValueError,
     IllegalFunctionError,
@@ -23,6 +24,7 @@ from .system import SystemConfig, SystemStatus
 _LOGGER = logging.getLogger(__name__)
 
 _PROBE_REJECTION_ERRORS = (
+    GatewayPathUnavailableError,
     IllegalDataAddressError,
     IllegalDataValueError,
     IllegalFunctionError,
@@ -86,7 +88,36 @@ async def _can_read(
     return True
 
 
-async def _probe_component(component: Component) -> bool:
+async def _find_unsupported(
+    component: Component,
+    names: Iterable[str],
+) -> set[str]:
+    """Return the subset of ``names`` rejected by individual reads."""
+    unsupported: set[str] = set()
+    for name in names:
+        rf = component.resolved_fields[name]
+        ok = await _can_read(
+            component.modbus_unit,
+            rf.space,
+            rf.address,
+            rf.count,
+        )
+        if ok and rf.scale_address is not None:
+            ok = await _can_read(
+                component.modbus_unit,
+                rf.space,
+                rf.scale_address,
+                1,
+            )
+        if not ok:
+            unsupported.add(name)
+    return unsupported
+
+
+async def _probe_component(
+    component: Component,
+    gateway_errors: list[GatewayPathUnavailableError] | None = None,
+) -> bool:
     """Probe ``component`` once and drop registers the device rejects.
 
     Returns True if at least one field is supported, False if none is.
@@ -95,10 +126,15 @@ async def _probe_component(component: Component) -> bool:
     if not kept:
         return False
 
-    while kept:
+    while True:
         try:
             await component.async_update(notify=False)
         except _PROBE_REJECTION_ERRORS as err:
+            if gateway_errors is not None and isinstance(
+                err, GatewayPathUnavailableError
+            ):
+                gateway_errors.append(err)
+
             block = err.block
             if block is None:
                 candidates = kept
@@ -109,24 +145,7 @@ async def _probe_component(component: Component) -> bool:
                     if _overlaps(component.resolved_fields[name], block)
                 ] or kept
 
-            unsupported: set[str] = set()
-            for name in candidates:
-                rf = component.resolved_fields[name]
-                ok = await _can_read(
-                    component.modbus_unit,
-                    rf.space,
-                    rf.address,
-                    rf.count,
-                )
-                if ok and rf.scale_address is not None:
-                    ok = await _can_read(
-                        component.modbus_unit,
-                        rf.space,
-                        rf.scale_address,
-                        1,
-                    )
-                if not ok:
-                    unsupported.add(name)
+            unsupported = await _find_unsupported(component, candidates)
 
             if not unsupported:
                 if component.max_span > 1 and (block is None or block.count > 1):
@@ -140,17 +159,26 @@ async def _probe_component(component: Component) -> bool:
                     continue
                 raise
 
+            # Before mutating a component on full-block code 10, check remaining
+            # fields so a total gateway outage leaves components intact for retry.
+            if isinstance(err, GatewayPathUnavailableError) and len(unsupported) == len(
+                candidates
+            ):
+                remaining = [name for name in kept if name not in unsupported]
+                if remaining:
+                    unsupported |= await _find_unsupported(component, remaining)
+
             _LOGGER.debug(
                 "%s: dropping unsupported fields: %s",
                 type(component).__name__,
                 sorted(unsupported),
             )
             kept = [name for name in kept if name not in unsupported]
+            if not kept:
+                return False
             component.restrict_fields(kept)
         else:
             return True
-
-    return False
 
 
 class Weishaupt(Device):
@@ -265,19 +293,23 @@ class Weishaupt(Device):
 
     async def _async_setup(self) -> None:
         """Probe active input and config components once."""
+        gateway_errors: list[GatewayPathUnavailableError] = []
         active_inputs: list[str] = []
         for attr in self._input_attrs:
-            if await _probe_component(getattr(self, attr)):
+            if await _probe_component(getattr(self, attr), gateway_errors):
                 active_inputs.append(attr)
             else:
                 _LOGGER.debug("Disabling unsupported component: %s", attr)
 
         active_configs: list[str] = []
         for attr in self._config_attrs:
-            if await _probe_component(getattr(self, attr)):
+            if await _probe_component(getattr(self, attr), gateway_errors):
                 active_configs.append(attr)
             else:
                 _LOGGER.debug("Disabling unsupported component: %s", attr)
+
+        if not active_inputs and not active_configs and gateway_errors:
+            raise gateway_errors[0]
 
         self._input_attrs = active_inputs
         self._config_attrs = active_configs
