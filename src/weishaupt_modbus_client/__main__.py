@@ -2,32 +2,30 @@
 
 import argparse
 import asyncio
+from collections.abc import Sequence
 
 from modbus_connection import ModbusError, ModbusUnit
 from modbus_connection.cli_helper import (
+    CountingUnit,
     add_connection_args,
     connect_from_args,
     print_component,
 )
 
-from .model.device import Weishaupt
+from .model import SUBSYSTEMS, PumpLayout, Weishaupt
 
 
-class TracingUnit:
+class TracingUnit(CountingUnit):
     """Wrap a ModbusUnit and trace input/holding register reads."""
-
-    def __init__(self, unit: ModbusUnit) -> None:
-        """Initialize the tracing wrapper."""
-        self._unit = unit
 
     async def read_input_registers(
         self,
         address: int,
         count: int,
     ) -> list[int]:
-        """Read input registers."""
+        """Read input registers and print the raw trace."""
         print(f"READ input: {address} +{count}")
-        result = await self._unit.read_input_registers(address, count)
+        result = await super().read_input_registers(address, count)
         print(f"  -> {result}")
         return result
 
@@ -36,17 +34,17 @@ class TracingUnit:
         address: int,
         count: int,
     ) -> list[int]:
-        """Read holding registers."""
+        """Read holding registers and print the raw trace."""
         print(f"READ holding: {address} +{count}")
-        result = await self._unit.read_holding_registers(address, count)
+        result = await super().read_holding_registers(address, count)
         print(f"  -> {result}")
         return result
 
 
-async def main() -> int:
-    """Connect to a Weishaupt device and print system values."""
+def _build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser."""
     parser = argparse.ArgumentParser(
-        description="Query a Weishaupt device and print system values."
+        description="Query a Weishaupt device and print diagnostic register values."
     )
     add_connection_args(parser)
     parser.add_argument(
@@ -55,8 +53,35 @@ async def main() -> int:
         default=1,
         help="Modbus unit id",
     )
+    parser.add_argument(
+        "--subsystems",
+        nargs="+",
+        choices=[*SUBSYSTEMS, "all"],
+        default=["system"],
+        help="Subsystems to query, or 'all' for every subsystem",
+    )
+    parser.add_argument(
+        "--pump-layout",
+        type=PumpLayout,
+        choices=list(PumpLayout),
+        default=PumpLayout.STANDARD,
+        help="Heat pump register layout",
+    )
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        default=False,
+        help="Print every Modbus input/holding register read",
+    )
+    return parser
 
-    args = parser.parse_args()
+
+async def main(argv: Sequence[str] | None = None) -> int:
+    """Connect to a Weishaupt device and print active component values."""
+    args = _build_parser().parse_args(argv)
+    readings: tuple[str, ...] = (
+        SUBSYSTEMS if "all" in args.subsystems else tuple(args.subsystems)
+    )
 
     try:
         conn = await connect_from_args(args)
@@ -65,15 +90,29 @@ async def main() -> int:
         return 1
 
     try:
+        unit: ModbusUnit = conn.for_unit(args.unit)
+        if args.trace:
+            unit = TracingUnit(unit)
+
         device = Weishaupt(
-            TracingUnit(conn.for_unit(args.unit)),
-            ("system",),
+            unit,
+            readings,
+            pump_layout=args.pump_layout,
         )
-        await device.async_update()
+        try:
+            report = await device.async_update()
+        except ModbusError as err:
+            print(f"Could not read device: {err}")
+            return 1
 
-        print_component(device.system_input)
-        print_component(device.system_config)
+        for attr in device.active_components:
+            print_component(getattr(device, attr), title=attr)
 
+        if report.failed:
+            for name, error in sorted(report.failed.items()):
+                print(f"FAILED {name}: {error}")
+            if not report.updated:
+                return 1
     finally:
         await conn.close()
 

@@ -18,8 +18,10 @@ from weishaupt_modbus_client import (
 )
 from weishaupt_modbus_client.model.device import _probe_component
 
+from .fake_unit import FakeModbusUnit
 
-class ConfigurableUnit:
+
+class ConfigurableUnit(FakeModbusUnit):
     """Synthetic Modbus unit with configurable register failures and span rules."""
 
     def __init__(
@@ -32,6 +34,7 @@ class ConfigurableUnit:
         transient_error: Exception | None = None,
     ) -> None:
         """Configure register responses and fault injection."""
+        super().__init__()
         self.values = values or {}
         self.rejected_addresses = rejected_addresses or {}
         self.reject_multi_register_code = reject_multi_register_code

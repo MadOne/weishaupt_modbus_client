@@ -4,6 +4,8 @@ from modbus_connection.exceptions import ModbusExceptionError
 
 from weishaupt_modbus_client import SUBSYSTEMS, Weishaupt
 
+from .fake_unit import FakeModbusUnit
+
 
 def _register_value(register: int) -> int:
     """Return a deterministic value that stays distinct across HK1..HK5."""
@@ -13,11 +15,12 @@ def _register_value(register: int) -> int:
     return register % 100
 
 
-class FiveRegisterUnit:
+class FiveRegisterUnit(FakeModbusUnit):
     """Synthetic controller enforcing the documented request length."""
 
     def __init__(self) -> None:
         """Initialise the synthetic controller and its request trace."""
+        super().__init__()
         self.requests: list[tuple[str, int, int]] = []
         self.missing_hot_water = False
 
@@ -195,3 +198,72 @@ async def test_all_subsystems_read_contiguous_blocks_without_gaps() -> None:
     assert polled == declared
     assert all(1 <= count <= 5 for _, _, count in unit.requests)
     assert any(count == 5 for _, _, count in unit.requests)
+
+
+async def test_first_update_does_not_double_poll() -> None:
+    """Initial async_update reuses setup reads once and notifies listeners."""
+    unit = FiveRegisterUnit()
+    device = Weishaupt(unit, ("system",))
+    input_notifications = 0
+    config_notifications = 0
+
+    def on_input() -> None:
+        nonlocal input_notifications
+        input_notifications += 1
+
+    def on_config() -> None:
+        nonlocal config_notifications
+        config_notifications += 1
+
+    device.system_input.add_update_listener(on_input)
+    device.system_config.add_update_listener(on_config)
+
+    expected_requests = [
+        ("input", 30001, 5),
+        ("input", 30006, 1),
+        ("holding", 40001, 2),
+    ]
+
+    first = await device.async_update()
+    assert first.updated == {"system_input", "system_config"}
+    assert not first.failed
+    assert unit.requests == expected_requests
+    assert input_notifications == 1
+    assert config_notifications == 1
+
+    unit.requests.clear()
+    second = await device.async_update()
+    assert second.updated == {"system_input", "system_config"}
+    assert not second.failed
+    assert unit.requests == expected_requests
+    assert input_notifications == 2
+    assert config_notifications == 2
+
+
+async def test_seeded_reads_are_consumed_per_poll_kind() -> None:
+    """Calling readings then settings consumes each seeded group independently."""
+    unit = FiveRegisterUnit()
+    device = Weishaupt(unit, ("system",))
+
+    first_readings = await device.async_update_readings()
+    assert first_readings.updated == {"system_input"}
+    assert unit.requests == [
+        ("input", 30001, 5),
+        ("input", 30006, 1),
+        ("holding", 40001, 2),
+    ]
+
+    unit.requests.clear()
+    second_readings = await device.async_update_readings()
+    assert second_readings.updated == {"system_input"}
+    assert unit.requests == [("input", 30001, 5), ("input", 30006, 1)]
+
+    unit.requests.clear()
+    first_settings = await device.async_update_settings()
+    assert first_settings.updated == {"system_config"}
+    assert unit.requests == []
+
+    unit.requests.clear()
+    second_settings = await device.async_update_settings()
+    assert second_settings.updated == {"system_config"}
+    assert unit.requests == [("holding", 40001, 2)]

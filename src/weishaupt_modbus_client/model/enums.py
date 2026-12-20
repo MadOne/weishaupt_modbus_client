@@ -143,6 +143,13 @@ class SysError(IntEnum):
     VOLTAGE_HIGH = 184
 
 
+class SysErrorFree(IntEnum):
+    """System error-free status values (register 30005)."""
+
+    FAULT = 0
+    ERROR_FREE = 1
+
+
 class SysOperatingDisplay(IntEnum):
     """System operating display values (register 30006)."""
 

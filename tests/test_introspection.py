@@ -15,12 +15,15 @@ from weishaupt_modbus_client import (
 )
 from weishaupt_modbus_client.model import SUBSYSTEMS as MODEL_SUBSYSTEMS
 
+from .fake_unit import FakeModbusUnit
 
-class InspectableUnit:
+
+class InspectableUnit(FakeModbusUnit):
     """Synthetic Modbus unit with request recording and optional address rejection."""
 
     def __init__(self, rejected_addresses: set[int] | None = None) -> None:
         """Initialize the request log and rejected-address set."""
+        super().__init__()
         self.rejected_addresses = rejected_addresses or set()
         self.requests: list[tuple[str, int, int]] = []
 

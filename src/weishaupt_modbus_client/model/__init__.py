@@ -22,6 +22,7 @@ from .enums import (
     SecondHeatSourceConfiguration,
     SecondHeatSourceStatus,
     SysError,
+    SysErrorFree,
     SysOperatingDisplay,
     SysOperatingMode,
 )
@@ -61,6 +62,7 @@ __all__ = [
     "SecondHeatSourceStatus",
     "StatisticsInput",
     "SysError",
+    "SysErrorFree",
     "SysOperatingDisplay",
     "SysOperatingMode",
     "SystemConfig",

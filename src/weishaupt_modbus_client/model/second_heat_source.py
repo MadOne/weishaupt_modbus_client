@@ -55,6 +55,8 @@ class SecondHeatSourceInput(WeishauptComponent):
 class SecondHeatSourceConfig(WeishauptComponent):
     """Weishaupt second heat source configuration registers."""
 
+    register_space = "holding"
+
     configuration = enum(
         44101,
         SecondHeatSourceConfiguration,

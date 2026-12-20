@@ -4,12 +4,15 @@ import pytest
 
 from weishaupt_modbus_client import HeatPumpInput, StatisticsInput, Weishaupt
 
+from .fake_unit import FakeModbusUnit
 
-class StaticUnit:
+
+class StaticUnit(FakeModbusUnit):
     """Synthetic Modbus unit returning configured register values."""
 
     def __init__(self, registers: dict[int, int] | None = None) -> None:
         """Initialize the register map."""
+        super().__init__()
         self.registers = registers or {}
 
     async def read_holding_registers(self, address: int, count: int) -> list[int]:

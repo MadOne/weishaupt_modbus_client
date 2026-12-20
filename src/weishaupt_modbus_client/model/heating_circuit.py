@@ -43,6 +43,8 @@ class HeatingCircuitInput(WeishauptComponent):
 class HeatingCircuitConfig(WeishauptComponent):
     """Weishaupt heating circuit configuration registers (base addresses for HK1)."""
 
+    register_space = "holding"
+
     configuration = enum(
         41101,
         HeatingCircuitConfiguration,

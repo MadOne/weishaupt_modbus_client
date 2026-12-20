@@ -3,7 +3,7 @@
 from modbus_connection.model import enum, integer
 
 from .component import WeishauptComponent
-from .enums import SysError, SysOperatingDisplay, SysOperatingMode
+from .enums import SysError, SysErrorFree, SysOperatingDisplay, SysOperatingMode
 from .register_values import sensor_temperature
 
 
@@ -24,7 +24,7 @@ class SystemStatus(WeishauptComponent):
     warning = enum(30004, SysError)
     """System warning status."""
 
-    error_free = integer(30005)
+    error_free = enum(30005, SysErrorFree)
     """System error-free status."""
 
     operating_display = enum(30006, SysOperatingDisplay)

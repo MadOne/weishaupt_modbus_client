@@ -9,12 +9,15 @@ from weishaupt_modbus_client import (
     WsbPumpSettings,
 )
 
+from .fake_unit import FakeModbusUnit
 
-class RecordingUnit:
+
+class RecordingUnit(FakeModbusUnit):
     """Synthetic Modbus unit that records register reads."""
 
     def __init__(self) -> None:
         """Initialize the request trace."""
+        super().__init__()
         self.holding_reads: list[tuple[int, int]] = []
         self.input_reads: list[tuple[int, int]] = []
 

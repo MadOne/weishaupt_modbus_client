@@ -75,6 +75,8 @@ class PumpLayout(StrEnum):
 class WsbPumpSettings(WeishauptComponent):
     """Read the pump setpoints in the register layout confirmed on this WSB."""
 
+    register_space = "holding"
+
     heating_pump_power_setpoint = percentage(43103)
     cooling_pump_power_setpoint = percentage(43104)
     hot_water_pump_power_setpoint = percentage(43105)
@@ -82,6 +84,8 @@ class WsbPumpSettings(WeishauptComponent):
 
 class HeatPumpConfig(WeishauptComponent):
     """Weishaupt heat pump configuration registers."""
+
+    register_space = "holding"
 
     configuration = enum(
         43101,

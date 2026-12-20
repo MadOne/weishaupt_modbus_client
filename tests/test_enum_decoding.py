@@ -11,16 +11,21 @@ from weishaupt_modbus_client import (
     HeatPumpInput,
     SecondHeatSourceConfig,
     SysError,
+    SysErrorFree,
     SystemStatus,
     Weishaupt,
 )
+from weishaupt_modbus_client.model import SysErrorFree as ModelSysErrorFree
+
+from .fake_unit import FakeModbusUnit
 
 
-class StaticUnit:
+class StaticUnit(FakeModbusUnit):
     """Synthetic Modbus unit returning configured register values."""
 
     def __init__(self, registers: dict[int, int]) -> None:
         """Initialize the register map."""
+        super().__init__()
         self.registers = registers
 
     async def read_holding_registers(self, address: int, count: int) -> list[int]:
@@ -42,6 +47,20 @@ def test_syserror_no_error_decodes_from_65535() -> None:
     """Unsigned sentinel 65535 decodes as SysError.NO_ERROR on error and warning."""
     assert SystemStatus.error.decode([65535]) is SysError.NO_ERROR
     assert SystemStatus.warning.decode([65535]) is SysError.NO_ERROR
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param(0, SysErrorFree.FAULT, id="fault"),
+        pytest.param(1, SysErrorFree.ERROR_FREE, id="error_free"),
+        pytest.param(9999, None, id="unknown"),
+    ],
+)
+def test_sys_error_free_decoding(raw: int, expected: SysErrorFree | None) -> None:
+    """SystemStatus.error_free decodes 0/1 to SysErrorFree and unknown codes to None."""
+    assert SysErrorFree is ModelSysErrorFree
+    assert SystemStatus.error_free.decode([raw]) is expected
 
 
 @pytest.mark.parametrize(
@@ -87,7 +106,8 @@ async def test_unknown_enum_value_preserves_sibling_system_fields() -> None:
     assert device.system_input.intake_temperature == 11.0
     assert device.system_input.error is None
     assert device.system_input.warning is SysError.NO_ERROR
-    assert device.system_input.error_free == 1
+    assert device.system_input.error_free is SysErrorFree.ERROR_FREE
+    assert int(device.system_input.error_free) == 1
     assert device.system_input.operating_display is None
 
 

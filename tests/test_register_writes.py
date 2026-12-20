@@ -17,14 +17,18 @@ from weishaupt_modbus_client import (
     SysOperatingMode,
     SystemConfig,
     Weishaupt,
+    WsbPumpSettings,
 )
 
+from .fake_unit import FakeModbusUnit
 
-class WriteRecordingUnit:
+
+class WriteRecordingUnit(FakeModbusUnit):
     """Synthetic Modbus unit recording register writes."""
 
     def __init__(self) -> None:
         """Initialize the write traces."""
+        super().__init__()
         self.writes: list[tuple[int, int]] = []
         self.multi_writes: list[tuple[int, list[int]]] = []
 
@@ -244,3 +248,18 @@ async def test_component_write_sends_encoded_value_to_resolved_address(
 
     assert unit.writes == [expected_write]
     assert unit.multi_writes == []
+
+
+def test_holding_config_components_declare_holding_register_space() -> None:
+    """Every config component explicitly declares register_space = 'holding'."""
+    config_classes = (
+        SystemConfig,
+        HeatingCircuitConfig,
+        DomesticHotWaterConfig,
+        HeatPumpConfig,
+        WsbPumpSettings,
+        SecondHeatSourceConfig,
+        IOConfig,
+    )
+    for cls in config_classes:
+        assert cls.__dict__.get("register_space") == "holding", cls.__name__

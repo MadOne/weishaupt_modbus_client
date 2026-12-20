@@ -25,6 +25,8 @@ class DomesticHotWaterInput(WeishauptComponent):
 class DomesticHotWaterConfig(WeishauptComponent):
     """Weishaupt domestic hot water configuration registers."""
 
+    register_space = "holding"
+
     configuration = enum(
         42101,
         DomesticHotWaterConfiguration,

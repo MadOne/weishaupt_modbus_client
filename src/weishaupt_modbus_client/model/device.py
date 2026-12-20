@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable
 import logging
-from typing import Any
 
 from modbus_connection import ModbusUnit
 from modbus_connection.exceptions import (
@@ -159,7 +158,7 @@ class Weishaupt(Device):
 
     def __init__(
         self,
-        unit: Any,
+        unit: ModbusUnit,
         readings: Iterable[str],
         *,
         pump_layout: PumpLayout = PumpLayout.STANDARD,
@@ -168,6 +167,7 @@ class Weishaupt(Device):
         super().__init__(unit)
         self._readings = tuple(dict.fromkeys(readings))
         self._pump_layout = pump_layout
+        self._seeded_attrs: set[str] = set()
 
         self.system_input = SystemStatus(unit)
         self.system_config = SystemConfig(unit)
@@ -283,6 +283,33 @@ class Weishaupt(Device):
 
         self._input_attrs = active_inputs
         self._config_attrs = active_configs
+        self._seeded_attrs = set(active_inputs) | set(active_configs)
+
+    async def _async_poll_components(
+        self,
+        attrs: list[str],
+        report: UpdateReport | None = None,
+    ) -> UpdateReport:
+        """Poll ``attrs``, reusing values already read during ``_async_setup``."""
+        if report is None:
+            report = UpdateReport()
+
+        seeded = [attr for attr in attrs if attr in self._seeded_attrs]
+        to_poll = [attr for attr in attrs if attr not in self._seeded_attrs]
+
+        for attr in seeded:
+            self._seeded_attrs.discard(attr)
+            report.updated.add(attr)
+
+        if to_poll:
+            await self.async_poll(to_poll, report)
+
+        for attr in seeded:
+            component = getattr(self, attr)
+            if isinstance(component, Component):
+                component.notify()
+
+        return report
 
     async def async_update_readings(
         self,
@@ -290,7 +317,7 @@ class Weishaupt(Device):
     ) -> UpdateReport:
         """Refresh input registers (measured values)."""
         await self.async_ensure_setup()
-        return await self.async_poll(self._input_attrs, report)
+        return await self._async_poll_components(self._input_attrs, report)
 
     async def async_update_settings(
         self,
@@ -298,7 +325,7 @@ class Weishaupt(Device):
     ) -> UpdateReport:
         """Refresh holding registers (configuration values)."""
         await self.async_ensure_setup()
-        return await self.async_poll(self._config_attrs, report)
+        return await self._async_poll_components(self._config_attrs, report)
 
     async def async_update(self) -> UpdateReport:
         """Refresh all active readings and settings."""
