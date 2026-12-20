@@ -7,6 +7,7 @@ from typing import Any
 from modbus_connection import ModbusUnit
 from modbus_connection.exceptions import (
     IllegalDataAddressError,
+    IllegalDataValueError,
     IllegalFunctionError,
     ReadBlock,
 )
@@ -21,6 +22,12 @@ from .stats import StatisticsInput
 from .system import SystemConfig, SystemStatus
 
 _LOGGER = logging.getLogger(__name__)
+
+_PROBE_REJECTION_ERRORS = (
+    IllegalDataAddressError,
+    IllegalDataValueError,
+    IllegalFunctionError,
+)
 
 HEATING_CIRCUIT_COUNT = 5
 HEATING_CIRCUIT_STRIDE = 100
@@ -73,7 +80,7 @@ async def _can_read(
                 await unit.read_discrete_inputs(address, count)
             case _:
                 raise ValueError(f"Unsupported Modbus space: {space!r}")
-    except (IllegalDataAddressError, IllegalFunctionError):
+    except _PROBE_REJECTION_ERRORS:
         return False
     return True
 
@@ -90,7 +97,7 @@ async def _probe_component(component: Component) -> bool:
     while kept:
         try:
             await component.async_update(notify=False)
-        except (IllegalDataAddressError, IllegalFunctionError) as err:
+        except _PROBE_REJECTION_ERRORS as err:
             block = err.block
             if block is None:
                 candidates = kept
@@ -121,8 +128,15 @@ async def _probe_component(component: Component) -> bool:
                     unsupported.add(name)
 
             if not unsupported:
-                # Every single field in the failing block was readable on its own,
-                # so the controller refused the multi-register block itself.
+                if component.max_span > 1 and (block is None or block.count > 1):
+                    _LOGGER.warning(
+                        "%s: controller rejected multi-register read; "
+                        "falling back to single-register reads",
+                        type(component).__name__,
+                    )
+                    component.max_span = 1
+                    component.restrict_fields(kept)
+                    continue
                 raise
 
             _LOGGER.debug(
