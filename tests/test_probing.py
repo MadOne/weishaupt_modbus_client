@@ -300,7 +300,7 @@ async def test_probe_termination_guard_raises_when_single_reads_still_fail(
     component = device.system_input
     attempts = 0
 
-    async def always_reject(*, notify: bool = True) -> None:
+    async def always_reject(**_kwargs: bool) -> None:
         nonlocal attempts
         attempts += 1
         raise IllegalDataAddressError(2, "persistent block rejection", block=block)
