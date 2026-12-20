@@ -1,10 +1,16 @@
 """Tests for controller read limits through the Weishaupt polling path."""
 
-import asyncio
-
 from modbus_connection.exceptions import ModbusExceptionError
 
 from weishaupt_modbus_client import SUBSYSTEMS, Weishaupt
+
+
+def _register_value(register: int) -> int:
+    """Return a deterministic value that stays distinct across HK1..HK5."""
+    if 31101 <= register <= 31599:
+        circuit = (register - 31000) // 100
+        return circuit * 10 + (register % 100)
+    return register % 100
 
 
 class FiveRegisterUnit:
@@ -32,39 +38,43 @@ class FiveRegisterUnit:
             and 32102 in range(address, address + count)
         ):
             raise ModbusExceptionError.from_code(2, "synthetic unsupported read")
-        return [register % 100 for register in range(address, address + count)]
+        return [
+            _register_value(register) for register in range(address, address + count)
+        ]
 
 
-def test_poll_every_report_with_five_register_limit() -> None:
+async def test_poll_every_report_with_five_register_limit() -> None:
     """Refresh every report without changing offset or word order."""
-    names = (
-        "system",
-        "heat_pump",
-        "heating_circuit",
-        "heating_circuit2",
-        "heating_circuit3",
-        "heating_circuit4",
-        "heating_circuit5",
-        "domestic_hot_water",
-        "second_heat_source",
-        "statistics",
-        "io",
-    )
     unit = FiveRegisterUnit()
-    device = Weishaupt(unit, names)
-    report = asyncio.run(device.async_update())
+    device = Weishaupt(unit, SUBSYSTEMS)
+    report = await device.async_update()
 
-    expected = {f"{name}_input" for name in names} | {
-        f"{name}_config" for name in names if name != "statistics"
+    expected = {f"{name}_input" for name in SUBSYSTEMS} | {
+        f"{name}_config" for name in SUBSYSTEMS if name != "statistics"
     }
     assert report.updated == expected, report.failed
     assert not report.failed
     assert all(1 <= count <= 5 for _, _, count in unit.requests)
     assert device.heat_pump_input.power_request == 3
-    assert device.heating_circuit5_input.flow_temperature == 0.5
+
+    flow_temperatures = (
+        device.heating_circuit_input.flow_temperature,
+        device.heating_circuit2_input.flow_temperature,
+        device.heating_circuit3_input.flow_temperature,
+        device.heating_circuit4_input.flow_temperature,
+        device.heating_circuit5_input.flow_temperature,
+    )
+    assert flow_temperatures == (1.5, 2.5, 3.5, 4.5, 5.5)
+    assert len(set(flow_temperatures)) == 5
+
+    requested_bases = {(space, address) for space, address, _ in unit.requests}
+    for base in (31101, 31201, 31301, 31401, 31501):
+        assert ("input", base) in requested_bases
+    for base in (41101, 41201, 41301, 41401, 41501):
+        assert ("holding", base) in requested_bases
 
 
-def test_failed_report_recovers_without_hiding_system() -> None:
+async def test_failed_report_recovers_without_hiding_system() -> None:
     """An independently failed report recovers on its next successful read."""
     unit = FiveRegisterUnit()
     device = Weishaupt(unit, ("system", "domestic_hot_water"))
@@ -76,23 +86,53 @@ def test_failed_report_recovers_without_hiding_system() -> None:
         "domestic_hot_water_config",
     }
 
-    async def poll_three_times() -> None:
-        # The first update runs the one-time setup probe with all registers present;
-        # a component rejected during setup would be disabled permanently.
-        initial = await device.async_update()
-        assert initial.updated == all_components
+    # The first update runs the one-time setup probe with all registers present;
+    # a component rejected during setup would be disabled permanently.
+    initial = await device.async_update()
+    assert initial.updated == all_components
 
-        unit.missing_hot_water = True
-        failed = await device.async_update()
-        assert failed.updated == all_components - {"domestic_hot_water_input"}
-        assert failed.failed.keys() == {"domestic_hot_water_input"}
+    unit.missing_hot_water = True
+    failed = await device.async_update()
+    assert failed.updated == all_components - {"domestic_hot_water_input"}
+    assert failed.failed.keys() == {"domestic_hot_water_input"}
 
-        unit.missing_hot_water = False
-        recovered = await device.async_update()
-        assert recovered.updated == all_components
-        assert not recovered.failed
+    unit.missing_hot_water = False
+    recovered = await device.async_update()
+    assert recovered.updated == all_components
+    assert not recovered.failed
 
-    asyncio.run(poll_three_times())
+
+async def test_update_readings_and_settings_independently() -> None:
+    """Readings and settings can be polled separately and merged into one report."""
+    unit = FiveRegisterUnit()
+    device = Weishaupt(unit, ("system", "heat_pump"))
+    await device.async_update()
+
+    unit.requests.clear()
+    readings_report = await device.async_update_readings()
+    assert unit.requests
+    assert all(space == "input" for space, _, _ in unit.requests)
+    assert readings_report.updated == {"system_input", "heat_pump_input"}
+    assert not readings_report.failed
+
+    unit.requests.clear()
+    settings_report = await device.async_update_settings()
+    assert unit.requests
+    assert all(space == "holding" for space, _, _ in unit.requests)
+    assert settings_report.updated == {"system_config", "heat_pump_config"}
+    assert not settings_report.failed
+
+    unit.requests.clear()
+    merged = await device.async_update_readings()
+    merged_result = await device.async_update_settings(merged)
+    assert merged_result is merged
+    assert merged_result.updated == {
+        "system_input",
+        "heat_pump_input",
+        "system_config",
+        "heat_pump_config",
+    }
+    assert not merged_result.failed
 
 
 async def test_heating_circuit_and_statistics_input_read_counts() -> None:
