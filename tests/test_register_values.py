@@ -1,12 +1,63 @@
 """Regression tests for the Weishaupt input register formats."""
 
+from modbus_connection.model import RegisterField
 import pytest
 
 from weishaupt_modbus_client import (
     DomesticHotWaterInput,
     HeatingCircuitInput,
     HeatPumpInput,
+    SecondHeatSourceInput,
+    StatisticsInput,
     SystemStatus,
+)
+
+ENERGY_FIELDS: tuple[RegisterField[int], ...] = (
+    StatisticsInput.total_energy_today,
+    StatisticsInput.total_energy_yesterday,
+    StatisticsInput.total_energy_month,
+    StatisticsInput.total_energy_year,
+    StatisticsInput.heating_energy_today,
+    StatisticsInput.heating_energy_yesterday,
+    StatisticsInput.heating_energy_month,
+    StatisticsInput.heating_energy_year,
+    StatisticsInput.hot_water_energy_today,
+    StatisticsInput.hot_water_energy_yesterday,
+    StatisticsInput.hot_water_energy_month,
+    StatisticsInput.hot_water_energy_year,
+    StatisticsInput.cooling_energy_today,
+    StatisticsInput.cooling_energy_yesterday,
+    StatisticsInput.cooling_energy_month,
+    StatisticsInput.cooling_energy_year,
+    StatisticsInput.defrost_energy_today,
+    StatisticsInput.defrost_energy_yesterday,
+    StatisticsInput.defrost_energy_month,
+    StatisticsInput.defrost_energy_year,
+    StatisticsInput.total_energy_2_today,
+    StatisticsInput.total_energy_2_yesterday,
+    StatisticsInput.total_energy_2_month,
+    StatisticsInput.total_energy_2_year,
+    StatisticsInput.electric_energy_today,
+    StatisticsInput.electric_energy_yesterday,
+    StatisticsInput.electric_energy_month,
+    StatisticsInput.electric_energy_year,
+)
+
+SWITCH_CYCLE_FIELDS: tuple[RegisterField[int], ...] = (
+    SecondHeatSourceInput.electric_heater_1_switch_cycles,
+    SecondHeatSourceInput.electric_heater_2_switch_cycles,
+)
+
+OPERATING_HOURS_FIELDS: tuple[RegisterField[int], ...] = (
+    SecondHeatSourceInput.electric_heater_1_operating_hours,
+    SecondHeatSourceInput.electric_heater_2_operating_hours,
+)
+
+UNSIGNED_COUNTER_FIELDS: tuple[RegisterField[int], ...] = (
+    *ENERGY_FIELDS,
+    *SWITCH_CYCLE_FIELDS,
+    *OPERATING_HOURS_FIELDS,
+    HeatPumpInput.power_consumption,
 )
 
 
@@ -47,3 +98,29 @@ def test_actual_temperature_registers(raw: int, expected: float | None) -> None:
     )
     for field in fields:
         assert field.decode([raw]) == expected, field.address
+
+
+@pytest.mark.parametrize("raw", [0, 32768, 40000, 65535])
+def test_unsigned_counter_energy_and_power_registers(raw: int) -> None:
+    """Unsigned counter, energy, and power registers decode as non-negative ints."""
+    for field in UNSIGNED_COUNTER_FIELDS:
+        decoded = field.decode([raw])
+        assert type(decoded) is int, field.address
+        assert decoded == raw, field.address
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected_unit"),
+    [
+        pytest.param(ENERGY_FIELDS, "kWh", id="energy_kwh"),
+        pytest.param(OPERATING_HOURS_FIELDS, "h", id="operating_hours"),
+        pytest.param((HeatPumpInput.power_consumption,), "W", id="power_w"),
+        pytest.param(SWITCH_CYCLE_FIELDS, None, id="switch_cycles_unitless"),
+    ],
+)
+def test_unsigned_register_units(
+    fields: tuple[RegisterField[int], ...], expected_unit: str | None
+) -> None:
+    """Unsigned counter, energy, and power registers expose expected unit metadata."""
+    for field in fields:
+        assert field.unit == expected_unit, field.address

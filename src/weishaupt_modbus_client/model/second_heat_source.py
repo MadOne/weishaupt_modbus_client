@@ -22,12 +22,12 @@ class SecondHeatSourceInput(WeishauptComponent):
     )
 
     # This is correct. The modbus documentation is wrong.
-    electric_heater_1_switch_cycles = integer(34102)
+    electric_heater_1_switch_cycles = integer(34102, signed=False)
 
     # This is always 0. Error of weishaupt on modbus. The modbus documentation is wrong.
-    electric_heater_1_operating_hours = gauge(
+    electric_heater_1_operating_hours = integer(
         34103,
-        1,
+        signed=False,
         unit="h",
     )
 
@@ -42,12 +42,12 @@ class SecondHeatSourceInput(WeishauptComponent):
     )
 
     # This is correct. The modbus documentation is wrong.
-    electric_heater_2_switch_cycles = integer(34106)
+    electric_heater_2_switch_cycles = integer(34106, signed=False)
 
     # This is always 0. Error of weishaupt on modbus. The modbus documentation is wrong.
-    electric_heater_2_operating_hours = gauge(
+    electric_heater_2_operating_hours = integer(
         34107,
-        1,
+        signed=False,
         unit="h",
     )
 
