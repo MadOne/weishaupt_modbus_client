@@ -47,6 +47,8 @@ _SUBSYSTEMS: dict[str, tuple[str, str | None]] = {
     "io": ("io_input", "io_config"),
 }
 
+SUBSYSTEMS: tuple[str, ...] = tuple(_SUBSYSTEMS)
+
 
 def _overlaps(field: ResolvedField, block: ReadBlock) -> bool:
     """Return whether ``field`` (or its scale register) overlaps ``block``."""
@@ -164,7 +166,7 @@ class Weishaupt(Device):
     ) -> None:
         """Initialize a Weishaupt device model for the requested subsystems."""
         super().__init__(unit)
-        self._readings = tuple(readings)
+        self._readings = tuple(dict.fromkeys(readings))
         self._pump_layout = pump_layout
 
         self.system_input = SystemStatus(unit)
@@ -227,6 +229,41 @@ class Weishaupt(Device):
     def pump_layout(self) -> PumpLayout:
         """Return the configured heat pump register layout."""
         return self._pump_layout
+
+    @property
+    def readings(self) -> tuple[str, ...]:
+        """Return the deduplicated subsystem names requested for this device."""
+        return self._readings
+
+    @property
+    def active_input_components(self) -> tuple[str, ...]:
+        """Return the active input component attribute names."""
+        return tuple(self._input_attrs)
+
+    @property
+    def active_config_components(self) -> tuple[str, ...]:
+        """Return the active config component attribute names."""
+        return tuple(self._config_attrs)
+
+    @property
+    def active_components(self) -> tuple[str, ...]:
+        """Return all active input and config component attribute names."""
+        return self.active_input_components + self.active_config_components
+
+    def is_component_active(self, component_name: str) -> bool:
+        """Return whether ``component_name`` is currently active."""
+        return (
+            component_name in self._input_attrs or component_name in self._config_attrs
+        )
+
+    def supported_fields(self, component_name: str) -> frozenset[str]:
+        """Return the active field names for ``component_name``, or empty if inactive."""
+        if not self.is_component_active(component_name):
+            return frozenset()
+        component = getattr(self, component_name)
+        if not isinstance(component, Component):
+            return frozenset()
+        return frozenset(component.resolved_fields)
 
     async def _async_setup(self) -> None:
         """Probe active input and config components once."""

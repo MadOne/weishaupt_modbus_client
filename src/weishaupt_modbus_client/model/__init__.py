@@ -1,7 +1,12 @@
 """Weishaupt Modbus device and register models."""
 
 from .component import WeishauptComponent
-from .device import HEATING_CIRCUIT_COUNT, HEATING_CIRCUIT_STRIDE, Weishaupt
+from .device import (
+    HEATING_CIRCUIT_COUNT,
+    HEATING_CIRCUIT_STRIDE,
+    SUBSYSTEMS,
+    Weishaupt,
+)
 from .domestic_hot_water import DomesticHotWaterConfig, DomesticHotWaterInput
 from .enums import (
     DomesticHotWaterConfiguration,
@@ -30,6 +35,7 @@ from .system import SystemConfig, SystemStatus
 __all__ = [
     "HEATING_CIRCUIT_COUNT",
     "HEATING_CIRCUIT_STRIDE",
+    "SUBSYSTEMS",
     "DomesticHotWaterConfig",
     "DomesticHotWaterConfiguration",
     "DomesticHotWaterInput",

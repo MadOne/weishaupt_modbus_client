@@ -3,6 +3,7 @@
 from .model import (
     HEATING_CIRCUIT_COUNT,
     HEATING_CIRCUIT_STRIDE,
+    SUBSYSTEMS,
     DomesticHotWaterConfig,
     DomesticHotWaterConfiguration,
     DomesticHotWaterInput,
@@ -40,6 +41,7 @@ from .model import (
 __all__ = [
     "HEATING_CIRCUIT_COUNT",
     "HEATING_CIRCUIT_STRIDE",
+    "SUBSYSTEMS",
     "DomesticHotWaterConfig",
     "DomesticHotWaterConfiguration",
     "DomesticHotWaterInput",
