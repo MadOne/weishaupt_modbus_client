@@ -1,8 +1,22 @@
 """Weishaupt IO register models."""
 
+from typing import override
+
+from modbus_connection.exceptions import (
+    GatewayPathUnavailableError,
+    IllegalDataAddressError,
+    IllegalDataValueError,
+    IllegalFunctionError,
+)
 from modbus_connection.model import integer
 
 from .component import WeishauptComponent
+
+_ILLEGAL_REGISTER = (
+    IllegalDataAddressError,
+    IllegalDataValueError,
+    IllegalFunctionError,
+)
 
 
 class IOInput(WeishauptComponent):
@@ -33,6 +47,59 @@ class IOInput(WeishauptComponent):
 
     input_de2 = integer(35108, signed=False)
     """DE2 input status."""
+
+    pending_inputs: frozenset[str] = frozenset()
+
+    async def async_probe_gateway(self) -> bool:
+        """Isolate a rejected IO block and defer ambiguous paths for one poll."""
+        # Consume the one confirmation attempt even if a second path now fails.
+        # A failed report must not initiate another scan on every later poll.
+        confirming = self.pending_inputs
+        self.pending_inputs = frozenset()
+        values: dict[str, int] = {}
+        pending: set[str] = set()
+        for name, field in self.resolved_fields.items():
+            try:
+                # All IO inputs are unsigned, unscaled, single-word registers.
+                (value,) = await self.modbus_unit.read_input_registers(field.address, 1)
+            except GatewayPathUnavailableError:
+                if not confirming:
+                    pending.add(name)
+                elif name not in confirming:
+                    # A new failure on a previously healthy input is a poll error.
+                    raise
+            except _ILLEGAL_REGISTER:
+                continue
+            else:
+                values[name] = value
+
+        if not values:
+            return False
+        if len(values) == len(self.resolved_fields):
+            # Only the block was rejected. Keep the usual single-read fallback.
+            self.max_span = 1
+        self.pending_inputs = frozenset(pending)
+        self.restrict_fields(values.keys() | pending)
+        self._values.clear()
+        self._values.update(values)
+        return True
+
+    @override
+    async def async_update(self, *, notify: bool = True) -> None:
+        """Use the next normal read as confirmation before pruning a path."""
+        if not self.pending_inputs:
+            await super().async_update(notify=notify)
+            return
+
+        try:
+            await super().async_update(notify=False)
+        except (GatewayPathUnavailableError, *_ILLEGAL_REGISTER):
+            if not await self.async_probe_gateway():
+                raise
+        else:
+            self.pending_inputs = frozenset()
+        if notify:
+            self.notify()
 
 
 class IOConfig(WeishauptComponent):

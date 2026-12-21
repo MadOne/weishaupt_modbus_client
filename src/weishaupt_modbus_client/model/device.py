@@ -130,10 +130,11 @@ async def _probe_component(
         try:
             await component.async_update(notify=False)
         except _PROBE_REJECTION_ERRORS as err:
-            if gateway_errors is not None and isinstance(
-                err, GatewayPathUnavailableError
-            ):
-                gateway_errors.append(err)
+            if isinstance(err, GatewayPathUnavailableError):
+                if gateway_errors is not None:
+                    gateway_errors.append(err)
+                if isinstance(component, IOInput):
+                    return await component.async_probe_gateway()
 
             block = err.block
             if block is None:
@@ -289,6 +290,8 @@ class Weishaupt(Device):
         if not self.is_component_active(component_name):
             return frozenset()
         component: Component = getattr(self, component_name)
+        if isinstance(component, IOInput):
+            return frozenset(component.resolved_fields) - component.pending_inputs
         return frozenset(component.resolved_fields)
 
     async def _async_setup(self) -> None:
