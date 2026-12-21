@@ -432,6 +432,154 @@ async def test_probe_handles_gateway_path_unavailable_on_io_subsystem() -> None:
     assert device.is_component_active("io_config") is True
 
 
+async def test_partial_gateway_error_recovers_on_next_input_poll() -> None:
+    """A temporary code 10 must not remove SG-Ready for the device lifetime."""
+    unit = ConfigurableUnit(values={35101: 1, 35102: 0}, rejected_addresses={35101: 10})
+    device = Weishaupt(unit, ("io",))
+    original = device.io_input
+    first = await device.async_update()
+    assert "io_input" in first.updated
+    assert (original.sg_ready_1, original.sg_ready_2) == (None, 0)
+    assert "sg_ready_1" not in device.supported_fields("io_input")
+
+    unit.rejected_addresses.clear()
+    unit.values[35102] = 1
+    unit.requests.clear()
+    await device.async_update_settings()
+    assert all(space == "holding" for space, _, _ in unit.requests)
+    unit.requests.clear()
+    result = await device.async_update_readings()
+    assert result.updated == {"io_input"}
+    assert device.io_input is original
+    assert (original.sg_ready_1, original.sg_ready_2) == (1, 1)
+    assert len(device.supported_fields("io_input")) == 8
+    assert unit.requests == [("input", 35101, 5), ("input", 35106, 3)]
+
+    unit.requests.clear()
+    await device.async_update_readings()
+    assert unit.requests == [("input", 35101, 5), ("input", 35106, 3)]
+
+
+async def test_gateway_recheck_is_bounded_and_excludes_illegal_addresses() -> None:
+    """Recheck code 10 once, never retry a field rejected with code 2."""
+    unit = ConfigurableUnit(rejected_addresses={35101: 10, 35103: 2})
+    device = Weishaupt(unit, ("io",))
+    await device.async_update_readings()
+    unit.requests.clear()
+    await device.async_update_readings()
+    assert unit.requests.count(("input", 35101, 1)) == 1
+    assert all(not start <= 35103 < start + count for _, start, count in unit.requests)
+    assert device.io_input.sg_ready_1 is None
+    assert device.io_input.sg_ready_2 is not None
+
+    unit.requests.clear()
+    await device.async_update_readings()
+    assert all(
+        not start <= address < start + count
+        for _, start, count in unit.requests
+        for address in (35101, 35103)
+    )
+    assert len(device.supported_fields("io_input")) == 6
+
+
+async def test_io_gateway_block_only_falls_back_without_rereading() -> None:
+    """A rejected block with eight readable inputs seeds the first poll once."""
+    unit = ConfigurableUnit(
+        reject_multi_register_code=10,
+        reject_multi_register_spaces={"input"},
+    )
+    device = Weishaupt(unit, ("io",))
+    await device.async_update_readings()
+    assert device.io_input.max_span == 1
+    assert len(device.supported_fields("io_input")) == 8
+    singles = [("input", address, 1) for address in range(35101, 35109)]
+    assert [r for r in unit.requests if r[0] == "input"] == [
+        ("input", 35101, 5),
+        *singles,
+    ]
+    unit.requests.clear()
+    await device.async_update_readings()
+    assert unit.requests == singles
+
+
+async def test_gateway_recheck_keeps_other_components_and_recovers_peer() -> None:
+    """One path recovers while a second stays rejected and neighbours update."""
+    unit = ConfigurableUnit(rejected_addresses={35101: 10, 35108: 10})
+    device = Weishaupt(unit, ("system", "io"))
+    await device.async_update()
+    del unit.rejected_addresses[35101]
+    unit.values.update({35101: 1, 35102: 0})
+
+    report = await device.async_update()
+    assert not report.failed
+    assert report.updated == {"system_input", "system_config", "io_input", "io_config"}
+    assert device.io_input.sg_ready_1 == 1
+    assert device.io_input.sg_ready_2 == 0
+    assert device.io_input.input_de2 is None
+    assert len(device.supported_fields("io_input")) == 7
+
+
+async def test_gateway_recheck_propagates_transport_error() -> None:
+    """A connection failure is never interpreted as an unsupported input."""
+    unit = ConfigurableUnit(rejected_addresses={35101: 10})
+    device = Weishaupt(unit, ("io",))
+    await device.async_update()
+    unit.rejected_addresses.clear()
+    unit.transient_error = ModbusConnectionError("offline")
+    with pytest.raises(ModbusConnectionError):
+        await device.async_update_readings()
+    unit.transient_error = None
+    await device.async_update_readings()
+    assert len(device.supported_fields("io_input")) == 8
+
+
+async def test_new_gateway_failure_during_recheck_keeps_supported_inputs() -> None:
+    """A different path failing during confirmation must not silently disappear."""
+    unit = ConfigurableUnit(rejected_addresses={35101: 10})
+    device = Weishaupt(unit, ("io",))
+    await device.async_update()
+    unit.rejected_addresses = {35102: 10}
+    report = await device.async_update()
+    assert isinstance(report.failed["io_input"], GatewayPathUnavailableError)
+    assert "sg_ready_2" in device.supported_fields("io_input")
+    assert "io_config" in report.updated
+
+    unit.requests.clear()
+    assert "io_input" in (await device.async_update_readings()).failed
+    assert unit.requests == [("input", 35101, 5)]
+    unit.rejected_addresses.clear()
+    await device.io_input.async_update()
+    assert len(device.supported_fields("io_input")) == 8
+
+
+async def test_no_readable_inputs_during_recheck_reports_failure() -> None:
+    """No fresh value means the input report must not be marked updated."""
+    unit = ConfigurableUnit(rejected_addresses={35101: 10})
+    device = Weishaupt(unit, ("io",))
+    await device.async_update()
+    unit.rejected_addresses = dict.fromkeys(range(35101, 35109), 2)
+    report = await device.async_update()
+    assert "io_input" not in report.updated
+    assert isinstance(report.failed["io_input"], IllegalDataAddressError)
+    assert "io_config" in report.updated
+
+
+async def test_direct_confirmation_notifies_on_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A direct component refresh must publish the recovered state."""
+    unit = ConfigurableUnit(rejected_addresses={35101: 10})
+    device = Weishaupt(unit, ("io",))
+    await device.async_update()
+    unit.rejected_addresses.clear()
+    published: list[int | None] = []
+    monkeypatch.setattr(
+        device.io_input, "notify", lambda: published.append(device.io_input.sg_ready_1)
+    )
+    await device.io_input.async_update()
+    assert published == [1]
+
+
 async def test_probe_handles_gateway_path_unavailable_on_partial_io_block() -> None:
     """Code 10 on the first 5 IOInput registers keeps the remaining supported fields."""
     unit = ConfigurableUnit(
