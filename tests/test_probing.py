@@ -8,12 +8,14 @@ from modbus_connection.exceptions import (
     ModbusExceptionError,
     ModbusTimeoutError,
     ReadBlock,
+    ServerDeviceBusyError,
 )
 from modbus_connection.model import Component, gauge
 import pytest
 
 from weishaupt_modbus_client import (
     DomesticHotWaterInput,
+    IOConfig,
     IOInput,
     SysError,
     SystemConfig,
@@ -23,7 +25,6 @@ from weishaupt_modbus_client import (
 )
 from weishaupt_modbus_client.model.device import (
     _can_read,
-    _overlaps,
     _probe_component,
 )
 
@@ -173,40 +174,6 @@ async def test_probe_handles_illegal_data_value_error_on_single_field() -> None:
     assert device.system_input.outside_temperature is not None
 
 
-async def test_probe_block_none_drops_unsupported_field(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When err.block is None, _probe_component checks all kept fields."""
-    unit = ConfigurableUnit(
-        values={
-            SystemStatus.outside_temperature.address: 100,
-            SystemStatus.intake_temperature.address: 90,
-            SystemStatus.error.address: 65535,
-            SystemStatus.error_free.address: 1,
-            SystemStatus.operating_display.address: 10,
-        },
-        rejected_addresses={SystemStatus.warning.address: 2},
-    )
-    device = Weishaupt(unit, ("system",))
-    component = device.system_input
-    original_update = component.async_update
-    failed_once = False
-
-    async def fail_without_block(*, notify: bool = True) -> None:
-        nonlocal failed_once
-        if not failed_once:
-            failed_once = True
-            raise IllegalDataAddressError(2, "rejected without block", block=None)
-        await original_update(notify=notify)
-
-    monkeypatch.setattr(component, "async_update", fail_without_block)
-
-    assert await _probe_component(component) is True
-    assert "warning" not in component.resolved_fields
-    assert component.outside_temperature == 10.0
-    assert component.warning is None
-
-
 async def test_probe_block_none_falls_back_to_single_register_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -244,6 +211,7 @@ async def test_probe_block_none_falls_back_to_single_register_reads(
         pytest.param(1, id="illegal_function"),
         pytest.param(2, id="illegal_data_address"),
         pytest.param(3, id="illegal_data_value"),
+        pytest.param(6, id="server_device_busy"),
         pytest.param(10, id="gateway_path_unavailable"),
     ],
 )
@@ -329,6 +297,7 @@ async def test_probe_termination_guard_raises_when_single_reads_still_fail(
     [
         pytest.param(ModbusConnectionError("connection dropped"), id="connection"),
         pytest.param(ModbusTimeoutError("request timed out"), id="timeout"),
+        pytest.param(ServerDeviceBusyError(6, "device busy"), id="busy"),
     ],
 )
 async def test_transient_error_during_setup_propagates_without_disabling_components(
@@ -377,14 +346,6 @@ async def test_probe_empty_component_returns_false() -> None:
         """Component declaring no fields."""
 
     assert await _probe_component(EmptyComponent(ConfigurableUnit())) is False
-
-
-def test_overlaps_returns_false_for_mismatched_space() -> None:
-    """_overlaps returns False when field and block are in different register spaces."""
-    device = Weishaupt(ConfigurableUnit(), ("system",))
-    field = device.system_input.resolved_fields["outside_temperature"]
-
-    assert _overlaps(field, ReadBlock("holding", field.address, 1)) is False
 
 
 @pytest.mark.parametrize("space", ["holding", "input", "coil", "discrete"])
@@ -475,3 +436,83 @@ async def test_total_gateway_outage_raises_and_recovers_with_all_fields_intact()
     assert not report.failed
     assert len(device.supported_fields("system_input")) == 6
     assert len(device.supported_fields("io_input")) == 8
+
+
+async def test_probe_avoids_multi_register_reads_over_unsupported_io_registers() -> (
+    None
+):
+    """Single-register probing skips unsupported IO registers before block reads.
+
+    Reproduces WSB firmware 5.3 where 35105/35106 and 45105/45106 return code 2
+    individually, while multi-register reads ending on a missing register return
+    code 10 and multi-register reads starting on a missing register return code 6.
+    """
+    missing = {
+        IOInput.output_h1_4.address,
+        IOInput.output_h1_5.address,
+        IOConfig.output_h1_4.address,
+        IOConfig.output_h1_5.address,
+    }
+
+    class WsbFirmware53Unit(FakeModbusUnit):
+        """Synthetic WSB controller with block-dependent exception codes."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.requests: list[tuple[str, int, int]] = []
+
+        async def read_holding_registers(self, address: int, count: int) -> list[int]:
+            return self._read("holding", address, count)
+
+        async def read_input_registers(self, address: int, count: int) -> list[int]:
+            return self._read("input", address, count)
+
+        def _read(self, space: str, address: int, count: int) -> list[int]:
+            self.requests.append((space, address, count))
+            if count > 1:
+                if address in missing:
+                    raise ServerDeviceBusyError(
+                        6, f"busy on {space} {address}..+{count}"
+                    )
+                if any(reg in missing for reg in range(address, address + count)):
+                    raise GatewayPathUnavailableError(
+                        10, f"gateway path unavailable on {space} {address}..+{count}"
+                    )
+            elif address in missing:
+                raise IllegalDataAddressError(2, f"unsupported {space} {address}")
+            return [reg % 100 for reg in range(address, address + count)]
+
+    unit = WsbFirmware53Unit()
+    device = Weishaupt(unit, ("io",))
+
+    report = await device.async_update()
+
+    assert report.updated == {"io_input", "io_config"}
+    assert not report.failed
+    expected_fields = frozenset(
+        {
+            "sg_ready_1",
+            "sg_ready_2",
+            "output_h1_2",
+            "output_h1_3",
+            "input_de1",
+            "input_de2",
+        }
+    )
+    assert device.supported_fields("io_input") == expected_fields
+    assert device.supported_fields("io_config") == expected_fields
+    assert not any(
+        count > 1 and any(reg in missing for reg in range(address, address + count))
+        for _, address, count in unit.requests
+    )
+
+    unit.requests.clear()
+    second_report = await device.async_update()
+    assert second_report.updated == {"io_input", "io_config"}
+    assert not second_report.failed
+    assert unit.requests == [
+        ("input", 35101, 4),
+        ("input", 35107, 2),
+        ("holding", 45101, 4),
+        ("holding", 45107, 2),
+    ]

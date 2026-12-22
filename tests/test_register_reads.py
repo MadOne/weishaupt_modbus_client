@@ -218,7 +218,20 @@ async def test_first_update_does_not_double_poll() -> None:
     device.system_input.add_update_listener(on_input)
     device.system_config.add_update_listener(on_config)
 
-    expected_requests = [
+    expected_probe_and_seed_requests = [
+        ("input", 30001, 1),
+        ("input", 30002, 1),
+        ("input", 30003, 1),
+        ("input", 30004, 1),
+        ("input", 30005, 1),
+        ("input", 30006, 1),
+        ("input", 30001, 5),
+        ("input", 30006, 1),
+        ("holding", 40001, 1),
+        ("holding", 40002, 1),
+        ("holding", 40001, 2),
+    ]
+    expected_poll_requests = [
         ("input", 30001, 5),
         ("input", 30006, 1),
         ("holding", 40001, 2),
@@ -227,7 +240,7 @@ async def test_first_update_does_not_double_poll() -> None:
     first = await device.async_update()
     assert first.updated == {"system_input", "system_config"}
     assert not first.failed
-    assert unit.requests == expected_requests
+    assert unit.requests == expected_probe_and_seed_requests
     assert input_notifications == 1
     assert config_notifications == 1
 
@@ -235,7 +248,7 @@ async def test_first_update_does_not_double_poll() -> None:
     second = await device.async_update()
     assert second.updated == {"system_input", "system_config"}
     assert not second.failed
-    assert unit.requests == expected_requests
+    assert unit.requests == expected_poll_requests
     assert input_notifications == 2
     assert config_notifications == 2
 
@@ -248,8 +261,16 @@ async def test_seeded_reads_are_consumed_per_poll_kind() -> None:
     first_readings = await device.async_update_readings()
     assert first_readings.updated == {"system_input"}
     assert unit.requests == [
+        ("input", 30001, 1),
+        ("input", 30002, 1),
+        ("input", 30003, 1),
+        ("input", 30004, 1),
+        ("input", 30005, 1),
+        ("input", 30006, 1),
         ("input", 30001, 5),
         ("input", 30006, 1),
+        ("holding", 40001, 1),
+        ("holding", 40002, 1),
         ("holding", 40001, 2),
     ]
 

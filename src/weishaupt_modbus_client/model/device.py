@@ -9,9 +9,9 @@ from modbus_connection.exceptions import (
     IllegalDataAddressError,
     IllegalDataValueError,
     IllegalFunctionError,
-    ReadBlock,
+    ServerDeviceBusyError,
 )
-from modbus_connection.model import Component, Device, ResolvedField, UpdateReport
+from modbus_connection.model import Component, Device, UpdateReport
 
 from .domestic_hot_water import DomesticHotWaterConfig, DomesticHotWaterInput
 from .heat_pump import HeatPumpConfig, HeatPumpInput, PumpLayout, WsbPumpSettings
@@ -28,6 +28,10 @@ _PROBE_REJECTION_ERRORS = (
     IllegalDataAddressError,
     IllegalDataValueError,
     IllegalFunctionError,
+)
+_BLOCK_REJECTION_ERRORS = (
+    *_PROBE_REJECTION_ERRORS,
+    ServerDeviceBusyError,
 )
 
 HEATING_CIRCUIT_COUNT = 5
@@ -51,24 +55,12 @@ _SUBSYSTEMS: dict[str, tuple[str, str | None]] = {
 SUBSYSTEMS: tuple[str, ...] = tuple(_SUBSYSTEMS)
 
 
-def _overlaps(field: ResolvedField, block: ReadBlock) -> bool:
-    """Return whether ``field`` (or its scale register) overlaps ``block``."""
-    if field.space != block.space:
-        return False
-    block_end = block.address + block.count
-    if field.address < block_end and field.address + field.count > block.address:
-        return True
-    return (
-        field.scale_address is not None
-        and block.address <= field.scale_address < block_end
-    )
-
-
 async def _can_read(
     unit: ModbusUnit,
     space: str,
     address: int,
     count: int,
+    gateway_errors: list[GatewayPathUnavailableError] | None = None,
 ) -> bool:
     """Return False if the controller refuses the address or function."""
     try:
@@ -83,7 +75,9 @@ async def _can_read(
                 await unit.read_discrete_inputs(address, count)
             case _:
                 raise ValueError(f"Unsupported Modbus space: {space!r}")
-    except _PROBE_REJECTION_ERRORS:
+    except _PROBE_REJECTION_ERRORS as err:
+        if gateway_errors is not None and isinstance(err, GatewayPathUnavailableError):
+            gateway_errors.append(err)
         return False
     return True
 
@@ -91,6 +85,7 @@ async def _can_read(
 async def _find_unsupported(
     component: Component,
     names: Iterable[str],
+    gateway_errors: list[GatewayPathUnavailableError] | None = None,
 ) -> set[str]:
     """Return the subset of ``names`` rejected by individual reads."""
     unsupported: set[str] = set()
@@ -101,6 +96,7 @@ async def _find_unsupported(
             rf.space,
             rf.address,
             rf.count,
+            gateway_errors,
         )
         if ok and rf.scale_address is not None:
             ok = await _can_read(
@@ -108,6 +104,7 @@ async def _find_unsupported(
                 rf.space,
                 rf.scale_address,
                 1,
+                gateway_errors,
             )
         if not ok:
             unsupported.add(name)
@@ -118,67 +115,43 @@ async def _probe_component(
     component: Component,
     gateway_errors: list[GatewayPathUnavailableError] | None = None,
 ) -> bool:
-    """Probe ``component`` once and drop registers the device rejects.
+    """Probe ``component`` register-by-register once, then verify block reads.
 
     Returns True if at least one field is supported, False if none is.
     """
-    kept = list(component.resolved_fields)
+    initial_fields = list(component.resolved_fields)
+    if not initial_fields:
+        return False
+
+    unsupported = await _find_unsupported(component, initial_fields, gateway_errors)
+    kept = [name for name in initial_fields if name not in unsupported]
     if not kept:
         return False
 
-    while True:
-        try:
-            await component.async_update(notify=False)
-        except _PROBE_REJECTION_ERRORS as err:
-            if gateway_errors is not None and isinstance(
-                err, GatewayPathUnavailableError
-            ):
-                gateway_errors.append(err)
+    if unsupported:
+        _LOGGER.debug(
+            "%s: dropping unsupported fields: %s",
+            type(component).__name__,
+            sorted(unsupported),
+        )
+        component.restrict_fields(kept)
 
-            block = err.block
-            if block is None:
-                candidates = kept
-            else:
-                candidates = [
-                    name
-                    for name in kept
-                    if _overlaps(component.resolved_fields[name], block)
-                ] or kept
-
-            unsupported = await _find_unsupported(component, candidates)
-
-            if not unsupported:
-                if component.max_span > 1 and (block is None or block.count > 1):
-                    _LOGGER.warning(
-                        "%s: controller rejected multi-register read; "
-                        "falling back to single-register reads",
-                        type(component).__name__,
-                    )
-                    component.max_span = 1
-                    component.restrict_fields(kept)
-                    continue
-                raise
-
-            # Before mutating a component on full-block code 10, check remaining
-            # fields so a total gateway outage leaves components intact for retry.
-            if isinstance(err, GatewayPathUnavailableError) and len(unsupported) == len(
-                candidates
-            ):
-                remaining = [name for name in kept if name not in unsupported]
-                if remaining:
-                    unsupported |= await _find_unsupported(component, remaining)
-
-            _LOGGER.debug(
-                "%s: dropping unsupported fields: %s",
+    try:
+        await component.async_update(notify=False)
+    except _BLOCK_REJECTION_ERRORS as err:
+        if component.max_span > 1 and (err.block is None or err.block.count > 1):
+            _LOGGER.warning(
+                "%s: controller rejected multi-register read; "
+                "falling back to single-register reads",
                 type(component).__name__,
-                sorted(unsupported),
             )
-            kept = [name for name in kept if name not in unsupported]
-            if not kept:
-                return False
+            component.max_span = 1
             component.restrict_fields(kept)
+            await component.async_update(notify=False)
         else:
-            return True
+            raise
+
+    return True
 
 
 class Weishaupt(Device):
