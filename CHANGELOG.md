@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-22
+
+### Fixed
+- Probed component fields individually (`count = 1`) during `_async_setup()` before verifying multi-register block reads (`max_span = 5`), preventing Weishaupt WEM/WSB controllers from returning Modbus exception code `10` or code `6` (`ServerDeviceBusyError`, which stalls `tmodbus` retries for 60 s per block) on multi-register blocks spanning unsupported registers such as `IOInput` (`35105`–`35106`) and `IOConfig` (`45105`–`45106`).
+- Treated `ServerDeviceBusyError` (code `6`) on multi-register verification reads (`count > 1`) as a trigger to fall back to single-register reads (`max_span = 1`) while still propagating single-register busy errors.
+
 ## [0.1.2] - 2026-12-20
 
 ### Fixed
@@ -40,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial standalone `weishaupt-modbus-client` package extracted for Weishaupt WBB/WSB heat pumps.
 
+[0.1.3]: https://github.com/MadOne/weishaupt_modbus_client/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/MadOne/weishaupt_modbus_client/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/MadOne/weishaupt_modbus_client/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/MadOne/weishaupt_modbus_client/releases/tag/v0.1.0
